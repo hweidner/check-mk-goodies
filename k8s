@@ -29,6 +29,7 @@ my @STATUS = qw(OK WARN CRITICAL UNKNOWN);
 my @namespaces = ();    # all namespaces
 my %pods_ns    = ();    # pods by namespace
 my %pods_node  = ();    # pods by node
+my %pods_st    = ();    # pods by status
 my %svc_ns     = ();    # services by namespace
 my %deploy_ns  = ();    # deployments by namespace
 my %ing_ns     = ();    # ingress by namespace
@@ -111,6 +112,7 @@ sub mon_namespaces {
 sub mon_pods {
     open( K, "$KC pods -A -o wide 2>/dev/null |" ) || return;
     my $count = 0;
+    my $st = 0;
     while (<K>) {
         chomp;
         my (
@@ -119,14 +121,20 @@ sub mon_pods {
         ) = split( /\s+/, $_ );
         $pods_ns{$ns}++;
         $pods_node{$node}++;
+        $pods_st{$status}++;
         $count++;
+        $st = 1 if ($status !~ /^(Running|Completed)$/);
     }
     close(K);
+
     print "0 \"K8s Pods\" pods=$count $count pods configured\n";
     print "0 \"K8s Pods by Namespace\" - Pods by namespace: ",
       join( ", ", map( { "$_: $pods_ns{$_}" } keys %pods_ns ) ), "\n";
     print "0 \"K8s Pods by Node\" - Pods by Node: ",
       join( ", ", map( { "$_: $pods_node{$_}" } keys %pods_node ) ), "\n";
+    print "$st \"K8s Pods by status\" - Pods by status: ",
+      join( ", ", map( { "$_: $pods_st{$_}" } keys %pods_st ) ), "\n";
+
 }
 
 #
@@ -140,9 +148,12 @@ sub mon_services {
         chomp;
         my ( $ns, $name, $type, $ip, $ipext, $ports, $age ) =
           split( /\s+/, $_ );
+        my $st = 0;
+        $st = 1 if ($ipext =~ /<pending>/);
         push @{ $svc_ns{$ns} },
           {
             "name" => $name,
+            "status" => $st,
             "desc" =>
               "type: $type, ip: $ip, ipext: $ipext, ports: $ports, age: $age"
           };
@@ -153,8 +164,8 @@ sub mon_services {
     for my $ns ( sort keys %svc_ns ) {
         my $cnt = 1 + $#{ $svc_ns{$ns} };
         if ( $cnt > 0 ) {
-            print
-"0 \"K8s Namespace ${ns} Services\" services=$cnt Services in Namespace $ns: ",
+            print max( map { $_->{'status'} } @{ $svc_ns{$ns} } ),
+" \"K8s Namespace ${ns} Services\" services=$cnt Services in Namespace $ns: ",
               join( ", ",
                 map  { $_->{"name"} }
                 sort { $a->{'name'} cmp $b->{'name'} } @{ $svc_ns{$ns} } ),
@@ -162,7 +173,7 @@ sub mon_services {
               join( "\\n",
                 map    { "OK - $_->{'name'} $_->{'desc'}" }
                   sort { $a->{'name'} cmp $b->{'name'} } @{ $svc_ns{$ns} } ),
-              "\n";
+              "\\n\n";
         }
         else {
             print
@@ -215,7 +226,7 @@ sub mon_deployments {
               join( "\\n",
                 map    { "$STATUS[$_->{'status'}] - $_->{'name'} $_->{'desc'}" }
                   sort { $a->{'name'} cmp $b->{'name'} } @{ $deploy_ns{$ns} } ),
-              "\n";
+              "\\n\n";
         }
         else {
             print
@@ -257,7 +268,7 @@ sub mon_ingresses {
               join( "\\n",
                 map    { "OK - $_->{'name'} $_->{'desc'}" }
                   sort { $a->{'name'} cmp $b->{'name'} } @{ $ing_ns{$ns} } ),
-              "\n";
+              "\\n\n";
         }
         else {
             print
@@ -315,7 +326,7 @@ sub mon_daemonsets {
               join( "\\n",
                 map    { "$STATUS[$_->{'status'}] - $_->{'name'} $_->{'desc'}" }
                   sort { $a->{'name'} cmp $b->{'name'} } @{ $daem_ns{$ns} } ),
-              "\n";
+              "\\n\n";
         }
         else {
             print
@@ -361,7 +372,7 @@ sub mon_replicasets {
               join( "\\n",
                 map    { "$STATUS[$_->{'status'}] - $_->{'name'} $_->{'desc'}" }
                   sort { $a->{'name'} cmp $b->{'name'} } @{ $repl_ns{$ns} } ),
-              "\n";
+              "\\n\n";
         }
         else {
             print
@@ -407,7 +418,7 @@ sub mon_statefulsets {
               join( "\\n",
                 map    { "$STATUS[$_->{'status'}] - $_->{'name'} $_->{'desc'}" }
                   sort { $a->{'name'} cmp $b->{'name'} } @{ $sta_ns{$ns} } ),
-              "\n";
+              "\\n\n";
         }
         else {
             print
